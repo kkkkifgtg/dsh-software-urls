@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Software URL registry",
+    "description": "Adds the installed programming tools' official addresses to the system prompt, and lets the agent or the settings page add and edit them.",
+    "detail": "docs/DETAIL.md"
+  }
+}
