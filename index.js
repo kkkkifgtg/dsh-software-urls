@@ -6,6 +6,7 @@
  * registry is the plugin's own `entries` config field, so the settings page and
  * the agent tool write one value and the prompt section picks it up.
  */
+import z from '@deepseek-ai/schemastery'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'software-urls'
@@ -51,16 +52,13 @@ const DEFAULT_ENTRIES = [
   { name: 'Gradle', version: '', url: 'https://gradle.org/' },
 ]
 
-// 轻量配置元信息：由宿主按 schema 暴露可编辑字段。
-// 不 import 宿主内置包，避免仓库/link 安装时 Node 解析失败。
-export const Config = {
-  entries: {
-    type: 'array',
-    default: () => DEFAULT_ENTRIES,
-    volatile: true,
-    items: { type: 'object', properties: { name: { type: 'string' }, url: { type: 'string' }, version: { type: 'string' } } },
-  },
-}
+export const Config = z.object({
+  entries: z.array(z.object({
+    name: z.string().min(1),
+    url: z.string().min(1),
+    version: z.string().default(''),
+  })).default(DEFAULT_ENTRIES).volatile(),
+})
 
 /**
  * 读取当前地址表。volatile 字段在 Cordis 中是带 get() 的引用对象。
