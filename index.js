@@ -52,13 +52,55 @@ const DEFAULT_ENTRIES = [
   { name: 'Gradle', version: '', url: 'https://gradle.org/' },
 ]
 
-export const Config = z.object({
+const baseSchema = z.object({
   entries: z.array(z.object({
     name: z.string().min(1),
     url: z.string().min(1),
     version: z.string().default(''),
   })).default(DEFAULT_ENTRIES).volatile(),
 })
+
+/**
+ * Guarantee the Standard Schema interface Cordis reads before activation.
+ *
+ * Cordis resolves a plugin's config through `Config['~standard'].validate()`,
+ * so a schema that lost its inherited `~standard` accessor — a second copy of
+ * schemastery, a wrapped or re-exported module, a serialized descriptor — makes
+ * activation fail with `Cannot read properties of undefined (reading 'validate')`.
+ * The schema itself is still callable, so the missing interface is rebuilt from
+ * it.
+ *
+ * @param schema - the schemastery schema to defend.
+ * @returns the same schema, carrying `~standard` either natively or rebuilt.
+ */
+function ensureStandardSchema(schema) {
+  let native = false
+  try {
+    native = Boolean(schema && schema['~standard'] && typeof schema['~standard'].validate === 'function')
+  } catch {
+    native = false
+  }
+  if (native) return schema
+  if (typeof schema !== 'function') return schema
+  Object.defineProperty(schema, '~standard', {
+    configurable: true,
+    value: Object.freeze({
+      version: 1,
+      vendor: 'schemastery-rebuilt',
+      validate(value) {
+        try {
+          return { value: schema(value) }
+        } catch (error) {
+          return { issues: [{ message: String((error && error.message) || error) }] }
+        }
+      },
+    }),
+  })
+  Object.defineProperty(schema, 'standardSchemaRebuilt', { configurable: true, value: true })
+  return schema
+}
+
+export const Config = ensureStandardSchema(baseSchema)
 
 /**
  * 读取当前地址表。volatile 字段在 Cordis 中是带 get() 的引用对象。
@@ -68,7 +110,8 @@ export const Config = z.object({
 function readEntries(config) {
   const raw = config.entries
   const value = raw && typeof raw.get === 'function' ? raw.get() : raw
-  return Array.isArray(value) ? value : DEFAULT_ENTRIES
+  const list = Array.isArray(value) ? value : DEFAULT_ENTRIES
+  return list.map(entry => ({ ...entry }))
 }
 
 /**
@@ -90,6 +133,10 @@ function renderSection(entries) {
  * @param config - the plugin's resolved configuration.
  */
 export function apply(ctx, config) {
+  if (Config.standardSchemaRebuilt === true) {
+    ctx.logger?.warn?.('software-urls: Config had no ~standard interface; rebuilt it locally.')
+  }
+
   ctx.systemPrompt.section({
     name: SECTION_NAME,
     order: ctx.systemPrompt.getSectionOrder('TOOLS_SDK'),
@@ -141,32 +188,43 @@ function defineSoftwareUrlsTool(ctx, config) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args, exec) {
-      const entries = readEntries(config).slice()
+      const entries = readEntries(config)
       const format = list => list.length === 0
         ? '编程软件地址表为空。'
         : list.map(item => item.version
           ? `- ${item.name} ${item.version}: ${item.url}`
           : `- ${item.name}: ${item.url}`).join('\n')
       const { action } = args
+      const text = field => (typeof args[field] === 'string' ? args[field].trim() : '')
 
       if (action === 'list') return format(entries)
+      if (action !== 'add' && action !== 'update' && action !== 'remove') {
+        return `未知操作「${String(action)}」；仅支持 list、add、update、remove。`
+      }
 
       if (action === 'add') {
-        const { name, url } = args
+        const name = text('name')
+        const url = text('url')
+        if (name === '' || url === '') {
+          return '新增条目需要同时提供 name 和 url。'
+        }
         if (entries.some(entry => entry.name === name)) {
           return `已存在名为「${name}」的条目；如需修改请使用 update 操作。`
         }
-        entries.push({ name, url, version: args.version ?? '' })
+        entries.push({ name, url, version: text('version') })
       } else if (action === 'update') {
-        const { name, url } = args
+        const name = text('name')
+        if (name === '') return '修改条目需要提供 name。'
         const target = entries.find(entry => entry.name === name)
         if (target === undefined) {
           return `不存在名为「${name}」的条目；如需新增请使用 add 操作。`
         }
-        target.url = url
-        if (args.version !== undefined) target.version = args.version
+        const url = text('url')
+        if (url !== '') target.url = url
+        if (typeof args.version === 'string') target.version = args.version.trim()
       } else if (action === 'remove') {
-        const { name } = args
+        const name = text('name')
+        if (name === '') return '删除条目需要提供 name。'
         const index = entries.findIndex(entry => entry.name === name)
         if (index === -1) {
           return `不存在名为「${name}」的条目，无法删除。`
@@ -174,7 +232,7 @@ function defineSoftwareUrlsTool(ctx, config) {
         entries.splice(index, 1)
       }
 
-      const saved = await saveEntries(ctx, entries)
+      const saved = await saveEntries(ctx, config, entries)
       if (!saved) {
         return '修改未保存：当前 profile 没有配置编辑器。'
       }
@@ -189,17 +247,17 @@ function defineSoftwareUrlsTool(ctx, config) {
  * @param entries - the complete registry to store.
  * @returns whether the write was accepted.
  */
-async function saveEntries(ctx, entries) {
-  const entry = ctx.fiber.entry
-  if (entry === undefined) return false
+async function saveEntries(ctx, config, entries) {
+  const entry = ctx.fiber?.entry
   const editor = ctx.get('configEditor')
-  if (editor === undefined) return false
   try {
-    await editor.edit(entry, () => ({ entries }))
+    if (entry !== undefined && editor !== undefined) {
+      await editor.edit(entry, () => ({ entries }))
+    }
     const field = config.entries
     if (field && typeof field.set === 'function') field.set(entries)
     else config.entries = entries
-    return true
+    return entry !== undefined && editor !== undefined
   } catch {
     return false
   }

@@ -13,6 +13,9 @@ window.__ModuleLoader__.load({
 
     const NS = 'settings.softwareUrls';
 
+    /** Cordis entry id declared in `cordis.patch.yml`; also the config namespace. */
+    const ENTRY_ID = 'software-urls';
+
     const zh = {
       title: '编程软件地址',
       nameLabel: '软件名称',
@@ -49,13 +52,20 @@ window.__ModuleLoader__.load({
 
     function SoftwareUrlsForm(props) {
       const { t, view, form } = props;
-      const scope = form.getSnapshot();
+      const [scope, setScope] = React.useState(() => form.getSnapshot());
       const [draft, setDraft] = React.useState(null);
       const [saving, setSaving] = React.useState(false);
       const [error, setError] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
 
-      React.useEffect(() => form.subscribe(() => setDraft(null)), [form]);
+      React.useEffect(() => {
+        setScope(form.getSnapshot());
+        const off = form.subscribe(() => {
+          setScope(form.getSnapshot());
+          setDraft(null);
+        });
+        return typeof off === 'function' ? off : undefined;
+      }, [form]);
       React.useEffect(() => {
         if (scope.status !== 'ready') return;
         setDraft(null);
@@ -176,33 +186,43 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS);
         ctx.effect(() => ctx.locale.register(NS, dictionaries), 'software-urls: dictionaries');
 
-        ctx.effect(() => {
-          const entryId = ctx.fiber.entry;
-          if (entryId === undefined) return;
-          const form = ctx.configForms.get(entryId);
+        // The config form is served for the profile entry id, so the pages wait
+        // until the Host publishes that namespace instead of guessing it from
+        // the client fiber.
+        ctx.effect(() => ctx.configForms.whileServed([ENTRY_ID], () => {
+          const form = ctx.configForms.get(ENTRY_ID);
           const page = (props) => h(SoftwareUrlsForm, {
             ...props,
             form,
             view: 'page',
           });
-          ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-            name: 'plugins.bundle.config',
-            key: '@local/software-urls',
-            locale: NS,
-          }, page));
-          ctx.slots.inject('main', () => ctx.slots.register({
-            name: 'main',
-            key: 'software-urls',
-            locale: NS,
-          }, page));
-          ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-            name: 'sidebar.panellist',
-            id: 'software-urls',
-            order: 80,
-            locale: NS,
-            label: () => t('panel'),
-          }, SidebarIcon));
-        }, 'software-urls: page');
+          const disposers = [
+            ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+              name: 'plugins.bundle.config',
+              key: '@local/software-urls',
+              locale: NS,
+            }, page)),
+            ctx.slots.inject('main', () => ctx.slots.register({
+              name: 'main',
+              key: ENTRY_ID,
+              locale: NS,
+            }, page)),
+            ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+              name: 'sidebar.panellist',
+              id: ENTRY_ID,
+              order: 80,
+              locale: NS,
+              label: () => t('panel'),
+            }, SidebarIcon)),
+          ];
+          return () => {
+            for (const dispose of disposers.reverse()) {
+              try {
+                dispose();
+              } catch {}
+            }
+          };
+        }), 'software-urls: page');
       },
     };
   },
