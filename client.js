@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
 
     /** Cordis entry id declared in `cordis.patch.yml`; also the config namespace. */
     const ENTRY_ID = 'software-urls';
+    let ctxForm = null;
 
     const zh = {
       title: '编程软件地址',
@@ -51,7 +52,9 @@ window.__ModuleLoader__.load({
     const dictionaries = { zh, en };
 
     function SoftwareUrlsForm(props) {
-      const { t, view, form } = props;
+      const { t, view } = props;
+      const form = props.form || ctxForm;
+      if (!form) return h('p', { className: 'dsw-software-urls-note' }, t('readOnly'));
       const [scope, setScope] = React.useState(() => form.getSnapshot());
       const [draft, setDraft] = React.useState(null);
       const [saving, setSaving] = React.useState(false);
@@ -186,16 +189,13 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS);
         ctx.effect(() => ctx.locale.register(NS, dictionaries), 'software-urls: dictionaries');
 
-        // The config form is served for the profile entry id, so the pages wait
-        // until the Host publishes that namespace instead of guessing it from
-        // the client fiber.
-        ctx.effect(() => ctx.configForms.whileServed([ENTRY_ID], () => {
-          const form = ctx.configForms.get(ENTRY_ID);
-          const page = (props) => h(SoftwareUrlsForm, {
-            ...props,
-            form,
-            view: 'page',
-          });
+        ctxForm = ctx.configForms.get(ENTRY_ID);
+        const page = (props) => h(SoftwareUrlsForm, {
+          ...props,
+          form: ctxForm,
+          view: 'page',
+        });
+        ctx.effect(() => {
           const disposers = [
             ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
               name: 'plugins.bundle.config',
@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
               } catch {}
             }
           };
-        }), 'software-urls: page');
+        }, 'software-urls: page');
       },
     };
   },
